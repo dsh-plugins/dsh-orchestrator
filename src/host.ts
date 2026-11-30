@@ -18,7 +18,7 @@ import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 import { copyVisibleRoot, isWorkspaceHistory, publishWorkspaceHistory, visibleWorkspaceTitle, WorkspaceHistories } from './workspace-history.js'
 import type { AgentTools, RegistryPort, SessionRunner, TraceEntry, TurnSpec } from './contracts.js'
 import { SessionBindings } from './host-bindings.js'
-import { resolveBinding } from './policy.js'
+import { nativeToolsFor, resolveBinding } from './policy.js'
 
 function trace(events: readonly SessionEvent[]): TraceEntry[] {
   const entries: TraceEntry[] = []
@@ -141,7 +141,7 @@ export class DshSessionRunner implements SessionRunner {
       await agentCtx.inject(['tools', 'systemPrompt'], scope => {
         // The native executor removes the PTC/program transport even on hosts using it globally.
         scope.tools.setExecutor(new NativeToolExecutor(scope))
-        const native = spec.layer === 'L3' ? spec.allowedTools : []
+        const native = nativeToolsFor(spec)
         scope.tools.restrict({ allow: native.filter(name => scope.tools.get(name, agent) !== undefined) })
         const allowed = new Set([...native, ...tools.definitions.map(tool => tool.name)])
         scope.tools.guard(exec => {

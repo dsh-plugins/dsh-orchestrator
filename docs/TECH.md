@@ -42,7 +42,7 @@ models:
 | 层级 | 代理可用的调度工具 | 约束 |
 | --- | --- | --- |
 | L1 | `query_projects`、`list_models`、`dispatch_planner`、`send_child`、`get_progress`、`send_user` | 绑定默认项目。项目查询返回登记的元数据。只有调用 `send_user` 才会向该用户追加助手消息。 |
-| L2 | `list_models`、`dispatch_executor`、`send_child`、`get_progress`、`send_parent`、`report_progress` | 使用 L1 指定的已授权项目。通过 `dispatch_executor` 拆分步骤，每次选择一个 L3 模型。 |
+| L2 | `list_models`、`dispatch_executor`、`send_child`、`get_progress`、`send_parent`、`report_progress`，以及授权的原生工具 | 使用 L1 指定的已授权项目，可直接读取、修改文件和执行命令。需要拆分独立步骤时通过 `dispatch_executor` 选择 L3 模型，并可进一步收窄工具权限。 |
 | L3 | `send_parent`、`report_progress`，以及授权的原生工具 | 服务端从 L2 继承工作区和节点。原生工具集合取节点配置、项目策略和逐级派发授权的交集。 |
 
 L1 通过 `send_user` 即时发送消息。默认提示词要求 L1 在需要查询或执行任务时先确认收到请求，并在派发成功后简短说明已安排的工作。还有任务在运行时，L1 会在收到实质进展、部分结果或失败通知后立即更新用户。过程消息使用 `final: false`。结果齐备后，L1 使用 `final: true` 交付最终答复。用户明确只要最终结果时，L1 省略过程消息。
