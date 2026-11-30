@@ -1,7 +1,7 @@
 {
   "name": "@dsh-prism/dsh-orchestrator",
   "description": "Coordinate Prism conversations, project planners and task executors across workspaces.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
