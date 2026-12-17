@@ -38,7 +38,7 @@ export function apply(ctx, config) {
           await assert.rejects(host.run(spec, 'ignored', tools, undefined, id => {
             current = id
             const agent = host.activeAgent(bindingId)
-            const names = ctx.tools.schemas(agent).map(tool => tool.name).sort()
+            const names = ctx.tools.getAll(agent).map(tool => tool.name).sort()
             assert.deepEqual(names, layer === 'L3' ? ['read', 'verify_probe'] : ['verify_probe'])
             assert.equal(agent.session.header.cwd, config.directory)
             assert.deepEqual(agent.model.current(), {

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "棱镜 · DSH 三层分布式会话架构",
   "engines": {
-    "node": ">=24.9.0"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "workspaces": [
     "dsh-workspace-registry",
@@ -25,6 +25,6 @@
     "typescript": "6.0.3"
   },
   "dependencies": {
-    "@deepseek-ai/dsh": "0.2.3-alpha.2"
+    "@deepseek-ai/dsh": "0.3.0-rc.3"
   }
 }

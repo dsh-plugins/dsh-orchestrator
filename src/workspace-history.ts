@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
-import { SessionId, type SessionEvent, type SessionHeader, type SessionId as Id } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, checkSessionLog, SessionId, type SessionEvent, type SessionHeader, type SessionId as Id } from '@deepseek-ai/dsh-session'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import { normalizeSessionTitle } from '@deepseek-ai/dsh-session-title'
@@ -94,12 +95,10 @@ export async function copyVisibleRoot(
   const { events } = await original.read(0, undefined, { signal })
   const persistence = ctx.sessionPersistence
   const existing = await persistence.stat(hidden, { signal })
-  const header = existing?.header ?? ctx.sessions.prepare(hidden, {
-    meta: {
-      cwd: workspace.path, createdAt: original.header.createdAt,
-      origin: 'subagent', agentPreset: original.header.agentPreset,
-    },
-  }).header
+  const header = existing?.header ?? buildSessionHeader(hidden, {
+    cwd: workspace.path, createdAt: original.header.createdAt,
+    origin: 'subagent', agentPreset: original.header.agentPreset,
+  })
   await using output = existing ? await persistence.open(hidden, 'write', { signal }) : await persistence.create(header, { signal })
   if (!await appendHistory(output, events.map(withoutInheritedMarker), signal)) {
     await output.flush({ signal })
@@ -139,9 +138,9 @@ export async function publishWorkspaceHistory(
   const prefix = events.slice(0, end + 1)
   const mirrored = legacy ? prefix.map(withoutInheritedMarker) : prefix.map(event => historyEvent(event, title))
   const existing = await persistence.stat(id, { signal })
-  const header = existing?.header ?? ctx.sessions.prepare(id, {
-    meta: { cwd: workspace.path, createdAt: input.header.createdAt },
-  }).header
+  const header = existing?.header ?? buildSessionHeader(id, {
+    cwd: workspace.path, createdAt: input.header.createdAt,
+  })
   if (header.cwd !== workspace.path) {
     throw new Error('棱镜工作区历史目录已变更')
   }
@@ -149,7 +148,13 @@ export async function publishWorkspaceHistory(
   if (await appendHistory(output, mirrored, signal, legacy ? events : mirrored)) {
     // 旧版公开记录保留已有的继承边界，缓存应当使用实际持久化的事件。
     const snapshot = legacy ? (await output.read(0, undefined, { signal })).events : mirrored
-    ctx.get('sessionProjectionCache')?.coldSnapshot(header, output.inheritedEventCount, snapshot)
+    const cache = ctx.get('sessionProjectionCache')
+    const sessionData = ctx.get('sessionData')
+    if (cache && sessionData && !ctx.sessions.get(id)) {
+      const log = checkSessionLog(header.id, header, snapshot, output.inheritedEventCount, 'snapshot')
+      const session = ctx.sessions.prepare(new ArraySessionData(log, sessionData), { mode: 'restore' })
+      await cache.write(session)
+    }
   }
   await workspace.attachSession(id)
 }

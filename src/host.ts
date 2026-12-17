@@ -12,7 +12,7 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-title'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { Workspace } from '@deepseek-ai/dsh-workspace/types'
 import { copyVisibleRoot, isWorkspaceHistory, publishWorkspaceHistory, visibleWorkspaceTitle, WorkspaceHistories } from './workspace-history.js'
@@ -139,8 +139,8 @@ export class DshSessionRunner implements SessionRunner {
       await this.ctx.agentPresets.mount(agentCtx, preset)
       let installed = false
       await agentCtx.inject(['tools', 'systemPrompt'], scope => {
-        // The native executor removes the PTC/program transport even on hosts using it globally.
-        scope.tools.setExecutor(new NativeToolExecutor(scope))
+        // The native registry removes the PTC/program transport even on hosts using it globally.
+        scope.tools.setRoot(new NativeToolRegistry())
         const native = nativeToolsFor(spec)
         scope.tools.restrict({ allow: native.filter(name => scope.tools.get(name, agent) !== undefined) })
         const allowed = new Set([...native, ...tools.definitions.map(tool => tool.name)])
