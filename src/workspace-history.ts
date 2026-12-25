@@ -89,14 +89,15 @@ async function appendHistory(
 export async function copyVisibleRoot(
   ctx: Context, workspace: Workspace, original: SessionHandle, hidden: Id, signal: AbortSignal,
 ): Promise<void> {
-  if (original.header.cwd !== workspace.path) {
+  const workspacePath = ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
+  if (original.header.cwd !== workspacePath) {
     throw new Error('棱镜执行会话目录已变更')
   }
   const { events } = await original.read(0, undefined, { signal })
   const persistence = ctx.sessionPersistence
   const existing = await persistence.stat(hidden, { signal })
   const header = existing?.header ?? buildSessionHeader(hidden, {
-    cwd: workspace.path, createdAt: original.header.createdAt,
+    cwd: workspacePath, createdAt: original.header.createdAt,
     origin: 'subagent', agentPreset: original.header.agentPreset,
   })
   await using output = existing ? await persistence.open(hidden, 'write', { signal }) : await persistence.create(header, { signal })
@@ -123,9 +124,10 @@ export async function publishWorkspaceHistory(
   if (!title) {
     throw new Error('棱镜工作区历史标题无效')
   }
+  const workspacePath = ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
   const persistence = ctx.sessionPersistence
   await using input = await persistence.open(source, 'read', { signal })
-  if (input.header.origin !== 'subagent' || input.header.cwd !== workspace.path) {
+  if (input.header.origin !== 'subagent' || input.header.cwd !== workspacePath) {
     return
   }
   const { events } = await input.read(0, undefined, { signal })
@@ -139,9 +141,9 @@ export async function publishWorkspaceHistory(
   const mirrored = legacy ? prefix.map(withoutInheritedMarker) : prefix.map(event => historyEvent(event, title))
   const existing = await persistence.stat(id, { signal })
   const header = existing?.header ?? buildSessionHeader(id, {
-    cwd: workspace.path, createdAt: input.header.createdAt,
+    cwd: workspacePath, createdAt: input.header.createdAt,
   })
-  if (header.cwd !== workspace.path) {
+  if (header.cwd !== workspacePath) {
     throw new Error('棱镜工作区历史目录已变更')
   }
   const output = await histories.open(id, signal, existing ? undefined : header)

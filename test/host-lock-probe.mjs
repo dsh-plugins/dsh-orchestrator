@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { buildForkSeed, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { DshSessionRunner } from '../dist/host.js'
 import { SessionBindings } from '../dist/host-bindings.js'
 import { isWorkspaceHistory } from '../dist/workspace-history.js'
@@ -84,7 +84,9 @@ export function apply(ctx, config) {
         model: { id: 'alternative', provider: 'prism-probe', description: '' },
         systemPrompt: '测试棱镜交互会话', allowedTools: [],
       })
-      const workspace = ctx.workspaceRegistry.list().find(workspace => workspace.path === config.directory)
+      const workspace = ctx.workspaceRegistry.list().find(
+        workspace => ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId) === config.directory,
+      )
       assert.ok(workspace)
       const run = async (spec, text) => {
         let id
@@ -157,15 +159,13 @@ export function apply(ctx, config) {
 
       const ordinarySpec = { ...session('old-ordinary'), workspaceTitle: '棱镜' }
       const ordinaryId = SessionId('session-prism-ordinary-fixture')
-      const {events: originalEvents} = await ctx.sessionQuery.readSession(oldId)
-      const endSeq = SessionLogOffset(originalEvents.length)
-      const ordinary = await ctx.agents.create({
-        sessionId: ordinaryId,
-        seed: buildForkSeed(originalEvents, originalEvents.at(-1).seq),
-        inheritedEventCount: endSeq,
-        parentSource: {sessionId: oldId, endSeq},
-        meta: {cwd: config.directory, agentPreset: 'prism-l1', isSeeded: true},
+      using oldObs = await ctx.sessionQuery.observeSession(oldId, { projectionMode: 'none' })
+      const oldCount = oldObs.persistedEventCount ?? oldObs.events.length
+      const ordinaryData = await oldObs.data.fork(ordinaryId, {
+        at: oldObs.events[oldCount - 1].seq,
+        meta: { cwd: config.directory, agentPreset: 'prism-l1' },
       })
+      const ordinary = await ctx.agents.createFromData(ordinaryData)
       const legacyBindings = new SessionBindings(config.directory)
       try {
         assert.ok(legacyBindings.publish(ordinarySpec, undefined, ordinaryId))
@@ -200,7 +200,9 @@ export function apply(ctx, config) {
       const l3Id = await run(l3, '执行记录')
       assert.equal((await ctx.sessionPersistence.stat(l2Id)).header.origin, 'subagent')
       assert.equal((await ctx.sessionPersistence.stat(l3Id)).header.parentSession, l2Id)
-      const childWorkspace = ctx.workspaceRegistry.list().find(workspace => workspace.path === cwd)
+      const childWorkspace = ctx.workspaceRegistry.list().find(
+        workspace => ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId) === cwd,
+      )
       assert.ok(childWorkspace)
       const mirrors = childWorkspace.sessionIds.filter(isWorkspaceHistory)
       assert.equal(mirrors.length, 2)

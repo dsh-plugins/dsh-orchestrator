@@ -7,8 +7,9 @@ import type { Agent, AgentHandle, AgentSetup, CreateAgentOptions } from '@deepse
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { buildForkSeed, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-data'
 import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-session-title'
@@ -240,20 +241,41 @@ export class DshSessionRunner implements SessionRunner {
     return false
   }
 
+  private workspaceDir(workspace: Workspace): string {
+    return this.ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
+  }
+
   private async fork(source: SessionId, options: CreateAgentOptions): Promise<AgentHandle> {
+    // A live writer can still have buffered events. Flush that writer's cut before observing/forking it.
+    const attached = this.ctx.sessions.get(source)
+    if (attached) await this.ctx.sessions.flush(attached)
     using observation = await this.ctx.sessionQuery.observeSession(source, { projectionMode: 'none' })
     // Cold observation can end with synthesized crash repairs. Fork only the actual source prefix.
     const count = observation.persistedEventCount ?? observation.events.length
     const boundary = observation.events[count - 1]?.seq
-    const seed = boundary === undefined ? [] : buildForkSeed(observation.events, boundary)
-    // A live writer can still have buffered events. Flush that writer's cut before sharing it.
-    const attached = this.ctx.sessions.get(source)
-    if (attached) await this.ctx.sessions.flush(attached)
-    return this.ctx.agents.create({
-      ...options, seed, inheritedEventCount: SessionLogOffset(count),
-      parentSource: { sessionId: source, endSeq: SessionLogOffset(count) },
-      meta: { ...options.meta, isSeeded: true },
-    })
+    const childId = options.sessionId ?? SessionId('session-' + randomUUID())
+    const startOptions = { agentOptions: options.agentOptions, setup: options.setup, signal: options.signal }
+    if (boundary !== undefined) {
+      const data = await observation.data.fork(childId, {
+        at: boundary,
+        meta: options.meta,
+        signal: options.signal,
+      })
+      return this.ctx.agents.createFromData(data, startOptions)
+    }
+    const sessionData = this.ctx.get('sessionData')
+    if (!sessionData) return this.ctx.agents.create(options)
+    const data = await sessionData.create(
+      childId,
+      { ...options.meta, isSeeded: true },
+      {
+        seed: [],
+        inheritedEventCount: SessionLogOffset(0),
+        parentSource: { sessionId: source, endSeq: SessionLogOffset(0) },
+        signal: options.signal,
+      },
+    )
+    return this.ctx.agents.createFromData(data, startOptions)
   }
 
   private async workspaceFor(spec: TurnSpec) {
@@ -270,8 +292,12 @@ export class DshSessionRunner implements SessionRunner {
       throw new Error('会话绑定的 DSH 工作区已移除')
     }
     if (workspaceId !== undefined) {
-      const [status, canonicalPath] = await Promise.all([workspace.status(), realpath(workspace.path)])
-      if (status !== 'ok' || canonicalPath !== workspace.path) {
+      const dir = this.workspaceDir(workspace)
+      const [unavailable, canonicalPath] = await Promise.all([
+        workspaces.environments.unavailable([{ kind: 'dir', path: dir }]),
+        realpath(dir).catch(() => undefined),
+      ])
+      if (unavailable.length > 0 || canonicalPath !== dir) {
         throw new Error('会话绑定的 DSH 工作区已变更')
       }
     }
@@ -281,13 +307,14 @@ export class DshSessionRunner implements SessionRunner {
   private async activate(spec: TurnSpec, tools: AgentTools, signal: AbortSignal): Promise<AgentHandle> {
     const setup = this.setup(spec, tools)
     const workspace = await this.workspaceFor(spec)
+    const dir = this.workspaceDir(workspace)
     if (spec.isolatedNotification) {
       if (spec.layer !== 'L1' || !spec.internalWorkspace || spec.parentBindingId) {
         throw new Error('外部通知只能使用本机独立的 L1 上下文')
       }
       return this.ctx.agents.create({
         sessionId: SessionId('session-' + randomUUID()), setup, signal,
-        meta: {cwd: workspace.path, origin: 'subagent', agentPreset: 'prism-l1'},
+        meta: { cwd: dir, origin: 'subagent', agentPreset: 'prism-l1' },
       })
     }
     const workspaces = this.ctx.workspaceRegistry
@@ -320,7 +347,7 @@ export class DshSessionRunner implements SessionRunner {
       }
       const options: CreateAgentOptions = {
         sessionId: SessionId('session-' + randomUUID()), setup, signal,
-        meta: { cwd: workspace.path, parentSession, origin: 'subagent', agentPreset: 'prism-' + spec.layer.toLowerCase() },
+        meta: { cwd: dir, parentSession, origin: 'subagent', agentPreset: 'prism-' + spec.layer.toLowerCase() },
       }
       const handle = existing === undefined ? await this.ctx.agents.create(options) : await this.fork(existing, options)
       let published = false
